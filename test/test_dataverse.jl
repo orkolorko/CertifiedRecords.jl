@@ -14,18 +14,28 @@ import JSON
     @test_throws ArgumentError file_checksum(f, "CRC32")
 end
 
-@testset "token file" begin
-    f = tempname()
-    write(f, "  abc-123\n")
-    @test CertifiedRecords._headers(f) == ["X-Dataverse-key" => "abc-123"]
-    @test isempty(CertifiedRecords._headers(nothing))
-    @test_throws ErrorException CertifiedRecords._headers(f * ".none")
-    withenv("DATAVERSE_TOKEN_FILE" => f) do
-        @test default_token_file() == f
+@testset "token: keyword, then DATAVERSE_API_TOKEN, then the command" begin
+    key(t, c) = CertifiedRecords._dataverse_key(t, c)
+    withenv("DATAVERSE_API_TOKEN" => nothing) do
+        @test key("abc-123", `false`) == "abc-123"
+        @test key(nothing, `echo "  from-cmd-1 "`) == "from-cmd-1"
+        @test_throws ErrorException key(nothing, `false`)
+        @test_throws ErrorException key(nothing, `true`)          # prints nothing
+        # the error names the command and carries no output of it (the command prints "tokXYZ",
+        # a string its own text does not contain)
+        err = try key(nothing, `sh -c "printf %s%s tok XYZ; exit 1"`) catch e; e end
+        @test err isa ErrorException && !occursin("tokXYZ", err.msg)
     end
-    withenv("DATAVERSE_TOKEN_FILE" => nothing) do
-        @test default_token_file() == joinpath(homedir(), ".config", "wtools", "dataverse-token")
+    withenv("DATAVERSE_API_TOKEN" => "from-env") do
+        @test key(nothing, `false`) == "from-env"
+        @test key("abc-123", `false`) == "abc-123"
     end
+    withenv("DATAVERSE_API_TOKEN" => "") do
+        @test key(nothing, `echo from-cmd-2`) == "from-cmd-2"
+    end
+    @test isempty(CertifiedRecords._headers(false, nothing, `false`))
+    @test CertifiedRecords._headers(true, "k", `false`) == ["X-Dataverse-key" => "k"]
+    @test DATAVERSE_TOKEN_CMD == `pass show dataverse/api-token`
 end
 
 @testset "listing and request bodies" begin
@@ -79,13 +89,32 @@ end
                                       HTTP.Response(200, """{"status":"ERROR","message":"published"}""")
     end
     port = HTTP.port(srv)
-    tok = tempname()
-    write(tok, "key-1\n")
     try
         f(id) = DataverseFile(id, "a.tsv", "records", 1, "MD5", "0"^32, false)
-        @test dataverse_delete(f(7); server = "http://127.0.0.1:$port", token_file = tok) === nothing
-        @test seen[] == ("DELETE", "/api/files/7", "key-1")
-        @test_throws ErrorException dataverse_delete(f(8); server = "http://127.0.0.1:$port", token_file = tok)
+        withenv("DATAVERSE_API_TOKEN" => nothing) do
+            @test dataverse_delete(f(7); server = "http://127.0.0.1:$port", token_cmd = `echo key-1`) === nothing
+            @test seen[] == ("DELETE", "/api/files/7", "key-1")
+            @test_throws ErrorException dataverse_delete(f(8); server = "http://127.0.0.1:$port", token_cmd = `echo key-1`)
+        end
+    finally
+        close(srv)
+    end
+end
+
+@testset "an HTTP error carries neither the request nor the token" begin
+    srv = HTTP.serve!(_ -> HTTP.Response(403, """{"status":"ERROR","message":"forbidden here"}"""),
+                      "127.0.0.1", 0)
+    port = HTTP.port(srv)
+    try
+        err = try
+            dataverse_files("doi:10.0/X"; version = ":draft", server = "http://127.0.0.1:$port",
+                            auth = true, token = "tok-should-not-appear")
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test occursin("403", err.msg) && occursin("forbidden here", err.msg)
+        @test !occursin("tok-should-not-appear", sprint(showerror, err))
     finally
         close(srv)
     end
@@ -110,27 +139,27 @@ if get(ENV, "CERTIFIEDRECORDS_LIVE", "0") == "1"
 end
 
 # Writes to an installation: set CERTIFIEDRECORDS_LIVE_WRITE=1 and CERTIFIEDRECORDS_SCRATCH_DOI
-# to the persistent id of a dataset whose draft may be written to, with the token in
-# default_token_file() (or DATAVERSE_TOKEN_FILE). One small file is added to the draft under
+# to the persistent id of a dataset whose draft may be written to, with the token found as
+# DATAVERSE_TOKEN_CMD says (DATAVERSE_API_TOKEN, or the password store). One small file is added to the draft under
 # certifiedrecords-test/, downloaded back, compared byte for byte and deleted again; nothing
 # is published.
 if get(ENV, "CERTIFIEDRECORDS_LIVE_WRITE", "0") == "1"
     @testset "live, add and download on a scratch draft" begin
-        doi, tok = ENV["CERTIFIEDRECORDS_SCRATCH_DOI"], default_token_file()
+        doi = ENV["CERTIFIEDRECORDS_SCRATCH_DOI"]
         dir = mktempdir()
         src = joinpath(dir, "certifiedrecords_test_$(time_ns()).tsv")
         write(src, "x\tlo\thi\n0.1\t0x1.9999999999999p-4\t0x1.999999999999ap-4\n")
-        f = dataverse_add(doi, src; directory = "certifiedrecords-test", token_file = tok)
+        f = dataverse_add(doi, src; directory = "certifiedrecords-test")
         try
             @test f.label == basename(src) && f.directory == "certifiedrecords-test"
             @test f.size == filesize(src) && !f.tabular
-            listed = only(filter(x -> x.id == f.id, dataverse_files(doi; version = ":draft", token_file = tok)))
+            listed = only(filter(x -> x.id == f.id, dataverse_files(doi; version = ":draft", auth = true)))
             @test listed.checksum == f.checksum && listed.directory == "certifiedrecords-test"
-            back = dataverse_download(listed, joinpath(dir, "back.tsv"); token_file = tok)
+            back = dataverse_download(listed, joinpath(dir, "back.tsv"); auth = true)
             @test read(back) == read(src)
         finally
-            dataverse_delete(f; token_file = tok)
+            dataverse_delete(f)
         end
-        @test !any(x -> x.id == f.id, dataverse_files(doi; version = ":draft", token_file = tok))
+        @test !any(x -> x.id == f.id, dataverse_files(doi; version = ":draft", auth = true))
     end
 end

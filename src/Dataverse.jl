@@ -6,7 +6,7 @@
 # A record is deposited byte for byte: files are added with `"tabIngest": "false"`, which
 # skips Dataverse's tabular ingest, so a TSV is not converted to its own tabular format.
 
-export DATAVERSE_HARVARD, DataverseFile, default_token_file, dataverse_files,
+export DATAVERSE_HARVARD, DATAVERSE_TOKEN_CMD, DataverseFile, dataverse_files,
        dataverse_download, dataverse_add, dataverse_delete, file_checksum
 # dataverse_replace is not exported until it has been run against an installation; see its
 # docstring. dataverse_add was first run on 2026-11-20, 49 files into the draft of
@@ -15,20 +15,31 @@ export DATAVERSE_HARVARD, DataverseFile, default_token_file, dataverse_files,
 const DATAVERSE_HARVARD = "https://dataverse.harvard.edu"
 
 """
-    default_token_file() -> String
+    DATAVERSE_TOKEN_CMD
 
-The path of the API token file: `\$DATAVERSE_TOKEN_FILE` if set, otherwise
-`~/.config/wtools/dataverse-token`, the file `wnew --dataverse` reads. Every function of
-this package takes the token as the path of such a file (`token_file`), never as a string:
-the token is read only to build the request header, so it is not held by the caller and
-cannot be printed or logged from there. A token is specific to one installation.
+The command whose standard output is the API token, `pass show dataverse/api-token`: the
+token is kept in the password store, encrypted, and decrypted only when a request needs it.
+
+Every function of this package that authenticates finds the token in this order: the `token`
+keyword if one is given; the environment variable `DATAVERSE_API_TOKEN` if it is set and not
+empty; the output of the `token_cmd` keyword, by default this command, with surrounding white
+space stripped. The token goes into the request header and nowhere else: it is not returned,
+printed or logged, and no error message carries it; an HTTP error is reported by its status
+and Dataverse's message, never with the request. A token is specific to one installation.
 """
-default_token_file() = get(ENV, "DATAVERSE_TOKEN_FILE",
-                           joinpath(homedir(), ".config", "wtools", "dataverse-token"))
+const DATAVERSE_TOKEN_CMD = `pass show dataverse/api-token`
 
-function _read_token(file::AbstractString)
-    isfile(file) || error("no Dataverse API token file at $file")
-    return strip(read(file, String))
+function _dataverse_key(token, token_cmd::Cmd)
+    token === nothing || return String(token)
+    t = get(ENV, "DATAVERSE_API_TOKEN", "")
+    isempty(t) || return t
+    t = try
+        strip(read(token_cmd, String))
+    catch
+        error("no Dataverse API token: DATAVERSE_API_TOKEN is not set and $(token_cmd) failed")
+    end
+    isempty(t) && error("no Dataverse API token: $(token_cmd) printed nothing")
+    return String(t)
 end
 
 """
@@ -56,8 +67,23 @@ function DataverseFile(f::AbstractDict)
                          get(d, "tabularData", false))
 end
 
-_headers(token_file) = token_file === nothing ? Pair{String,String}[] :
-                       ["X-Dataverse-key" => _read_token(token_file)]
+# the header of an authenticated request, or none
+_headers(auth::Bool, token, token_cmd::Cmd) =
+    auth ? ["X-Dataverse-key" => _dataverse_key(token, token_cmd)] : Pair{String,String}[]
+
+# an HTTP request that raises no exception carrying the request (and with it the header): a
+# status outside 2xx is reported by its code and the body Dataverse sent
+function _request(method, url, headers, body = UInt8[]; kw...)
+    r = HTTP.request(method, url, headers, body; status_exception = false, kw...)
+    200 <= r.status < 300 || error("Dataverse: HTTP $(r.status) for $method $(split(url, '?')[1]): " *
+                                   _message(r))
+    return r
+end
+function _message(r)
+    b = String(copy(r.body))
+    d = try JSON.parse(b) catch; nothing end
+    return d isa AbstractDict ? string(get(d, "message", b)) : first(b, 500)
+end
 
 function _json(r)
     d = JSON.parse(String(r.body))
@@ -66,17 +92,18 @@ function _json(r)
 end
 
 """
-    dataverse_files(doi; version = ":latest-published", server, token_file = nothing)
+    dataverse_files(doi; version = ":latest-published", server, auth = false, token, token_cmd)
 
 The files of one version of the dataset `doi` (e.g. `"doi:10.7910/DVN/XXXXXX"`), as
 [`DataverseFile`](@ref)s. `version` is `":latest-published"`, `":latest"` (the draft if
-there is one), `":draft"` or a number such as `"1.0"`; a draft needs a `token_file`, e.g.
-[`default_token_file()`](@ref).
+there is one), `":draft"` or a number such as `"1.0"`; a draft needs `auth = true`, with the
+token found as [`DATAVERSE_TOKEN_CMD`](@ref) says.
 """
 function dataverse_files(doi::AbstractString; version::AbstractString = ":latest-published",
-                         server::AbstractString = DATAVERSE_HARVARD, token_file = nothing)
+                         server::AbstractString = DATAVERSE_HARVARD, auth::Bool = false,
+                         token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
     url = "$server/api/datasets/:persistentId/versions/$version"
-    r = HTTP.get(url, _headers(token_file);
+    r = _request("GET", url, _headers(auth, token, token_cmd);
                  query = ["persistentId" => doi, "excludeFiles" => "false"])
     return [DataverseFile(f) for f in _json(r)["files"]]
 end
@@ -97,7 +124,7 @@ function file_checksum(path::AbstractString, type::AbstractString)
 end
 
 """
-    dataverse_download(f::DataverseFile, dest; server, token_file = nothing) -> dest
+    dataverse_download(f::DataverseFile, dest; server, auth = false, token, token_cmd) -> dest
 
 Download `f` to the path `dest` and verify its size and checksum against the listing;
 an ingested tabular file is downloaded in its original uploaded form (`format=original`),
@@ -106,7 +133,8 @@ moved onto `dest` only once it verifies; if the transfer fails or the file does 
 the temporary file is removed, `dest` is left as it was, and an error is raised.
 """
 function dataverse_download(f::DataverseFile, dest::AbstractString;
-                            server::AbstractString = DATAVERSE_HARVARD, token_file = nothing)
+                            server::AbstractString = DATAVERSE_HARVARD, auth::Bool = false,
+                            token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
     url = "$server/api/access/datafile/$(f.id)"
     query = f.tabular ? ["format" => "original"] : Pair{String,String}[]
     dir = dirname(abspath(dest))
@@ -114,7 +142,9 @@ function dataverse_download(f::DataverseFile, dest::AbstractString;
     tmp, io = mktemp(dir)
     try
         try
-            HTTP.get(url, _headers(token_file); query = query, response_stream = io)
+            r = HTTP.get(url, _headers(auth, token, token_cmd); query = query, response_stream = io,
+                         status_exception = false)
+            200 <= r.status < 300 || error("$(f.label): HTTP $(r.status) for GET $url")
         finally
             close(io)
         end
@@ -137,11 +167,11 @@ function _json_data(directory, description; replace = false)
     return JSON.json(d)
 end
 
-function _upload(url, path, json, token_file)
+function _upload(url, path, json, token, token_cmd)
     f = open(path) do io
         form = HTTP.Form(["file" => HTTP.Multipart(basename(path), io, "application/octet-stream"),
                           "jsonData" => json])
-        DataverseFile(only(_json(HTTP.post(url, _headers(token_file), form))["files"]))
+        DataverseFile(only(_json(_request("POST", url, _headers(true, token, token_cmd), form))["files"]))
     end
     got = file_checksum(path, f.checksum_type)
     (got == f.checksum && f.size == filesize(path)) ||
@@ -150,7 +180,7 @@ function _upload(url, path, json, token_file)
 end
 
 """
-    dataverse_add(doi, path; directory = "", description = "", server, token_file) -> DataverseFile
+    dataverse_add(doi, path; directory = "", description = "", server, token, token_cmd) -> DataverseFile
 
 Add the file at `path` to the draft of dataset `doi`, under `directory` in the dataset,
 with tabular ingest skipped so that it is stored byte for byte; the checksum Dataverse
@@ -163,13 +193,13 @@ no tabular ingest), and exercised by the token-gated live test.
 function dataverse_add(doi::AbstractString, path::AbstractString;
                        directory::AbstractString = "", description::AbstractString = "",
                        server::AbstractString = DATAVERSE_HARVARD,
-                       token_file::AbstractString = default_token_file())
+                       token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
     url = "$server/api/datasets/:persistentId/add?persistentId=$(HTTP.escapeuri(doi))"
-    return _upload(url, path, _json_data(directory, description), token_file)
+    return _upload(url, path, _json_data(directory, description), token, token_cmd)
 end
 
 """
-    dataverse_replace(f::DataverseFile, path; description = "", server, token_file) -> DataverseFile
+    dataverse_replace(f::DataverseFile, path; description = "", server, token, token_cmd) -> DataverseFile
 
 Replace the deposited file `f` with the file at `path`, in the draft. Dataverse does not
 carry the directory and description of `f` over to the replacement (API Guide, "Replacing
@@ -181,13 +211,13 @@ Nothing is published. Not yet run against an installation, as [`dataverse_add`](
 function dataverse_replace(f::DataverseFile, path::AbstractString;
                            description::AbstractString = "",
                            server::AbstractString = DATAVERSE_HARVARD,
-                           token_file::AbstractString = default_token_file())
+                           token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
     url = "$server/api/files/$(f.id)/replace"
-    return _upload(url, path, _json_data(f.directory, description; replace = true), token_file)
+    return _upload(url, path, _json_data(f.directory, description; replace = true), token, token_cmd)
 end
 
 """
-    dataverse_delete(f::DataverseFile; server, token_file) -> nothing
+    dataverse_delete(f::DataverseFile; server, token, token_cmd) -> nothing
 
 Delete the file `f` (by its datafile `id`, as [`dataverse_files`](@ref) lists it) from the draft
 of its dataset: `DELETE /api/files/{id}` of the native API (API Guide, "Deleting Files").  An
@@ -195,7 +225,7 @@ error unless Dataverse answers OK.  Nothing is published.  The same call removes
 the token-gated live test of [`dataverse_add`](@ref) at its end.
 """
 function dataverse_delete(f::DataverseFile; server::AbstractString = DATAVERSE_HARVARD,
-                          token_file::AbstractString = default_token_file())
-    _json(HTTP.request("DELETE", "$server/api/files/$(f.id)", _headers(token_file)))
+                          token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
+    _json(_request("DELETE", "$server/api/files/$(f.id)", _headers(true, token, token_cmd)))
     return nothing
 end

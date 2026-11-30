@@ -32,4 +32,5 @@ installation.
 runs, besides the offline tests, read-only downloads from two published Harvard datasets;
 with `CERTIFIEDRECORDS_LIVE_WRITE=1` and `CERTIFIEDRECORDS_SCRATCH_DOI=<a dataset whose draft
 may be written to>` it also adds one small file to that draft, downloads it back and deletes
-it, with the token in `default_token_file()`.
+it. The token is found as `DATAVERSE_TOKEN_CMD` documents: a `token` keyword, then
+`DATAVERSE_API_TOKEN`, then `pass show dataverse/api-token`.
