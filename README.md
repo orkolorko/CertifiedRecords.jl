@@ -24,6 +24,16 @@ The records of certified computations, shared by the experiment packages:
   version, a download verified against the listed size and checksum, and a file added to a
   draft, verified against the size and checksum the installation reports (native API).
 
+- `write_payload`, `write_manifest`, `read_manifest`, `payload_files`, `file_sha256`: a
+  deposit as a directory, every file at its path in the dataset with `MANIFEST.sha256` and
+  `README.md` at its root, for `git annex export` to a Dataverse special remote of
+  datalad-dataverse (`wdataverse deposit` of wtools); `dataverse_check` compares the dataset
+  with it, file by file;
+- `dataverse_safe_path`, `dataverse_safe_name`: names made of ASCII letters, digits, `.` and
+  `_`, starting with a letter or a digit, which datalad-dataverse deposits unchanged (it writes
+  `-` as `-2D-`, for instance). `open_record` and `write_payload` refuse other names unless told
+  otherwise (`dataverse_safe = false`, `allow_renamed = true`).
+
 `dataverse_replace` is written but not exported until it has been run against an
 installation.
 

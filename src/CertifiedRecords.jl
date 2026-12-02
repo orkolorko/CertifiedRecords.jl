@@ -15,5 +15,6 @@ import LinearAlgebra
 
 include("Records.jl")
 include("Dataverse.jl")
+include("Deposit.jl")
 
 end

@@ -228,13 +228,21 @@ function read_summary(path::AbstractString)
 end
 
 """
-    open_record(file, header, columns) -> Bool
+    open_record(file, header, columns; dataverse_safe = true) -> Bool
 
 Start `file` with `header` and the tab-separated `columns`, unless it already exists, in
 which case nothing is written; returns whether it was created.
+
+A new record's file name must pass [`dataverse_safe_path`](@ref) (ASCII letters, digits, `.` and
+`_`, starting with a letter or a digit), so that it is deposited under the same name; build the
+parts of a name with [`dataverse_safe_name`](@ref). `dataverse_safe = false` skips the check. An
+existing record is not checked, so a run under an older name can be continued.
 """
-function open_record(file::AbstractString, header::AbstractString, columns)
+function open_record(file::AbstractString, header::AbstractString, columns; dataverse_safe::Bool = true)
     isfile(file) && return false
+    !dataverse_safe || dataverse_safe_path(basename(file)) ||
+        throw(ArgumentError("record name $(basename(file)) is not dataverse_safe_path; " *
+                            "use dataverse_safe_name, or dataverse_safe = false"))
     mkpath(dirname(abspath(file)))
     open(file, "w") do io
         print(io, header)
