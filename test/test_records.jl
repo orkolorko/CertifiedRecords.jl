@@ -170,11 +170,13 @@ end
     a = Arb(1) / 3
     for row in (summary_row("n", "count", 7), summary_row("r", "upper", a),
                 summary_row("x", "exact", 0.1), summary_row("l", "lo", big(1) / 7),
-                summary_row("u", "upper", 2.5))
+                summary_row("u", "upper", 2.5), summary_row("K", "exact", 2048),
+                summary_row("host", "exact", "ibis"))
         append_record(f, row)
     end
     s = read_summary(f)
     @test s["n"] === 7 && s["x"] == 0.1 && s["u"] == 2.5
+    @test s["K"] === 2048 && s["host"] == "ibis"
     @test s["r"] == upper_bound(a) && s["r"] >= 1 / big(3)
     @test s["l"] == big(1) / 7 && precision(s["l"]) == precision(BigFloat)
     @test_throws ArgumentError summary_row("q", "nearly", 1.0)

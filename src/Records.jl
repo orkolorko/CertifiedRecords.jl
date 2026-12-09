@@ -216,13 +216,16 @@ end
     read_summary(path) -> Dict{String,Any}
 
 The numbers of a summary record written with [`summary_row`](@ref), by name: a float read
-back exactly at the precision in its `bits` (a `BigFloat`), a count as an `Int`.
+back exactly at the precision in its `bits` (a `BigFloat`), a count, and an integer of any
+kind (written with no `bits`), as an `Int`, and a string as itself.
 """
 function read_summary(path::AbstractString)
     out = Dict{String,Any}()
     for d in last(read_record(path))
-        v = d["value"]
-        out[d["quantity"]] = d["kind"] == "count" ? parse(Int, v) : read_endpoint(v, d["bits"])
+        v, b = d["value"], d["bits"]
+        out[d["quantity"]] = d["kind"] == "count" ? parse(Int, v) :
+            !isempty(b) ? read_endpoint(v, b) :
+            something(tryparse(Int, v), v)
     end
     return out
 end
