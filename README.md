@@ -44,3 +44,16 @@ with `CERTIFIEDRECORDS_LIVE_WRITE=1` and `CERTIFIEDRECORDS_SCRATCH_DOI=<a datase
 may be written to>` it also adds one small file to that draft, downloads it back and deletes
 it. The token is found as `DATAVERSE_TOKEN_CMD` documents: a `token` keyword, then
 `DATAVERSE_API_TOKEN`, then `pass show dataverse/api-token`.
+
+## How to cite
+
+If you use CertifiedRecords.jl, please cite it (`CITATION.cff` has the same information):
+
+```bibtex
+@software{CertifiedRecords.jl,
+  author  = {Nisoli, Isaia},
+  title   = {{CertifiedRecords.jl}},
+  url     = {https://github.com/orkolorko/CertifiedRecords.jl},
+  year    = {2026}
+}
+```
