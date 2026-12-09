@@ -8,7 +8,7 @@
 # until that package moves to this one.
 
 export run_header, Upper, fmt_upper, write_endpoint, read_endpoint,
-       open_record, append_record, read_record, recorded_keys, latest_record, records,
+       open_record, append_record, append_rows, read_record, recorded_keys, latest_record, records,
        upper_bound, write_upper, read_upper, write_interval, read_interval, read_double,
        SUMMARY_COLUMNS, summary_row, read_summary, save_environment
 
@@ -260,8 +260,20 @@ end
 Append one row, each entry written by [`fmt_upper`](@ref): upper bounds, i.e. intervals
 and values marked [`Upper`](@ref), as upper bounds, everything else as it is.
 """
-append_record(file::AbstractString, row) =
-    open(io -> println(io, join(fmt_upper.(row), '\t')), file, "a")
+append_record(file::AbstractString, row) = append_rows(file, (row,))
+
+"""
+    append_rows(file, rows)
+
+[`append_record`](@ref) for each row of `rows`, in order, with the file opened once: for a
+record of many rows (a table of coefficients, say).
+"""
+append_rows(file::AbstractString, rows) =
+    open(file, "a") do io
+        for row in rows
+            println(io, join(fmt_upper.(row), '\t'))
+        end
+    end
 
 """
     read_record(file) -> (header, rows)

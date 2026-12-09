@@ -177,6 +177,11 @@ end
     s = read_summary(f)
     @test s["n"] === 7 && s["x"] == 0.1 && s["u"] == 2.5
     @test s["K"] === 2048 && s["host"] == "ibis"
+    g = joinpath(mktempdir(), "t.tsv")
+    open_record(g, "# t\n", ["a", "b"])
+    append_rows(g, ([1, Upper(1 / 3)], [2, "x"]))
+    h, rows = read_record(g)
+    @test [r["a"] for r in rows] == ["1", "2"] && rows[1]["b"] == fmt_upper(Upper(1 / 3)) && rows[2]["b"] == "x"
     @test s["r"] == upper_bound(a) && s["r"] >= 1 / big(3)
     @test s["l"] == big(1) / 7 && precision(s["l"]) == precision(BigFloat)
     @test_throws ArgumentError summary_row("q", "nearly", 1.0)
