@@ -82,6 +82,18 @@ end
     rm2 = joinpath(src, "README.md"); write(rm2, "")
     @test_throws ErrorException write_payload(mktempdir(), [(path = rm2, directory = "")])
     @test_throws ErrorException write_payload(mktempdir(), files; readme = joinpath(src, "none.md"))
+
+    # an entry with a field `name` is deposited under that name
+    p3 = mktempdir()
+    out = write_payload(p3, [(path = c, directory = "records", name = "c_d.tsv"),
+                             (path = a, directory = "", name = "renamed.tsv")])
+    @test payload_files(p3) == ["MANIFEST.sha256", "records/c_d.tsv", "renamed.tsv"]
+    @test out.sha["renamed.tsv"] == h["records/a.tsv"]
+    @test read(joinpath(p3, "records", "c_d.tsv"), String) == "x"
+    @test write_manifest(joinpath(mktempdir(), "m"), [(path = a, directory = "", name = "z.tsv")]) ==
+          Dict("z.tsv" => h["records/a.tsv"])
+    @test_throws ErrorException write_payload(mktempdir(), [(path = a, directory = "", name = "README.md")])
+    @test_throws ErrorException write_payload(mktempdir(), [(path = a, directory = "", name = "c-d.tsv")])
 end
 
 @testset "dataverse_check against a listing" begin

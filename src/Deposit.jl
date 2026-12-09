@@ -66,8 +66,10 @@ function dataverse_safe_name(s::AbstractString)
     return t
 end
 
-# the path of a deposit entry in the dataset: "<directory>/<name>", or "<name>" at the root
-_deposit_key(f) = isempty(f.directory) ? basename(f.path) : "$(f.directory)/$(basename(f.path))"
+# the path of a deposit entry in the dataset: "<directory>/<name>", or "<name>" at the root;
+# <name> is the field `name` of the entry when it has one, the basename of its `path` otherwise
+_deposit_name(f) = hasproperty(f, :name) ? String(f.name) : basename(f.path)
+_deposit_key(f) = isempty(f.directory) ? _deposit_name(f) : "$(f.directory)/$(_deposit_name(f))"
 
 # a file of the payload is replaced, never written through: in a git-annex repository a locked
 # file is a symbolic link to a read-only object
@@ -94,8 +96,9 @@ Write to `path` the SHA-256 of every entry of `files`, one line `<sha256>  <dire
 each (`<name>` alone for an entry at the root), sorted by that name, in the format
 `sha256sum -c` reads from the root of the deposit; returns the hashes by that name. An entry of
 `files` is anything with the fields `path` (the local file) and `directory` (its directory in the
-dataset, `""` for the root), a `NamedTuple` for instance. Two entries with the same name are an
-error.
+dataset, `""` for the root), a `NamedTuple` for instance; `<name>` is the basename of `path`, or
+the field `name` when the entry has one, so that a file is deposited under a name other than its
+local one. Two entries with the same name are an error.
 """
 function write_manifest(path::AbstractString, files)
     h = Dict(_deposit_key(f) => file_sha256(f.path) for f in files)
@@ -142,7 +145,8 @@ end
 """
     write_payload(payload, files; readme = nothing, allow_renamed = false) -> (; sha, extra)
 
-Copy every entry of `files` (fields `path` and `directory`, as for [`write_manifest`](@ref)) to
+Copy every entry of `files` (fields `path`, `directory` and optionally `name`, as for
+[`write_manifest`](@ref)) to
 `<payload>/<directory>/<name>`, write `MANIFEST.sha256` of those files at the root of `payload`,
 and copy the file `readme`, if one is given, to `<payload>/README.md`. A file already there with
 the SHA-256 of its source is left alone; every copy is checked against the SHA-256 of its
