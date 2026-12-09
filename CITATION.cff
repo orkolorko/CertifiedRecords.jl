@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "CertifiedRecords.jl"
+abstract: "The records of certified computations: run headers naming the script, machine, commit, threads and parameters, and bounds written so that the printed decimal still bounds the computed value."
+type: software
+version: "0.0.1-DEV"
+license: MIT
+repository-code: "https://github.com/orkolorko/CertifiedRecords.jl"
+authors:
+  - family-names: Nisoli
+    given-names: Isaia
+    orcid: "https://orcid.org/0000-0003-2474-594X"
+    affiliation: "Universidade Federal do Rio de Janeiro"
