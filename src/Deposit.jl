@@ -19,7 +19,7 @@
 # checked: file_sha256 -- RigorousUlam2D.jl src/experiments.jl, identical; same reason.
 
 export file_sha256, dataverse_safe_path, dataverse_safe_name, write_manifest, read_manifest,
-       write_payload, payload_files, dataverse_check
+       write_payload, payload_files, dataverse_check, dataverse_sync
 
 """
     file_sha256(path) -> String
@@ -217,4 +217,43 @@ function dataverse_check(doi::AbstractString, payload::AbstractString;
     end
     extra = sort!(filter(!in(Set(here)), collect(keys(listed))))
     return (; missing = missing_, differ, extra)
+end
+
+"""
+    dataverse_sync(doi, payload; dry_run = true, server, token, token_cmd) -> (; delete, add, check)
+
+Make the draft of the dataset `doi` hold the files under the directory `payload`
+([`payload_files`](@ref)) and nothing else, through the native API: every file of the latest
+version (the draft, if there is one) whose path is not in the payload, or whose size or checksum
+differs from the payload's file at that path, is deleted with [`dataverse_delete`](@ref); then
+every file of the payload that the draft does not hold is added with [`dataverse_add`](@ref) at
+its directory, which checks the checksum Dataverse reports. `delete` and `add` are the paths
+concerned; `check` is [`dataverse_check`](@ref) after the changes, all three of its lists empty
+when the draft holds the payload and nothing else.
+
+With `dry_run = true` (the default) nothing is changed: `delete` and `add` say what would be done
+and `check` is `nothing`. Nothing is ever published; publishing stays in the web interface.
+
+This is the route without git-annex. `wdataverse deposit` of wtools sends the same payload
+through a datalad-dataverse special remote of the annex instead.
+"""
+function dataverse_sync(doi::AbstractString, payload::AbstractString; dry_run::Bool = true,
+                        server::AbstractString = DATAVERSE_HARVARD,
+                        token = nothing, token_cmd::Cmd = DATAVERSE_TOKEN_CMD)
+    here = payload_files(payload)
+    hereset = Set(here)
+    key(f) = isempty(f.directory) ? f.label : "$(f.directory)/$(f.label)"
+    listed = dataverse_files(doi; version = ":latest", server, auth = true, token, token_cmd)
+    same(f) = (k = key(f); p = joinpath(payload, k);
+               k in hereset && f.size == filesize(p) && f.checksum == file_checksum(p, f.checksum_type))
+    stale = filter(!same, listed)
+    kept = Set(key(f) for f in listed if same(f))
+    delete = sort!(key.(stale))
+    add = filter(!in(kept), here)
+    dry_run && return (; delete, add, check = nothing)
+    foreach(f -> dataverse_delete(f; server, token, token_cmd), stale)
+    for k in add
+        dataverse_add(doi, joinpath(payload, k); directory = dirname(k), server, token, token_cmd)
+    end
+    return (; delete, add, check = dataverse_check(doi, payload; server, token, token_cmd))
 end

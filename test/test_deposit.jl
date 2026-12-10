@@ -129,3 +129,63 @@ end
         close(srv)
     end
 end
+
+@testset "dataverse_sync against a mock installation" begin
+    payload = mktempdir()
+    mkpath(joinpath(payload, "records"))
+    write(joinpath(payload, "README.md"), "new readme")
+    write(joinpath(payload, "records", "a.tsv"), "abc")
+    write(joinpath(payload, "b.tsv"), "bbb")
+    md5(s) = bytes2hex(CertifiedRecords.MD5.md5(s))
+    # the draft: a.tsv as in the payload, README.md with other content, old.tsv not in the payload
+    store = Dict{Int,Any}()
+    nextid = Ref(1)
+    function put!(label, dir, s)
+        id = nextid[]; nextid[] += 1
+        store[id] = Dict("label" => label, "directoryLabel" => dir,
+            "dataFile" => Dict("id" => id, "filesize" => sizeof(s),
+                               "checksum" => Dict("type" => "MD5", "value" => md5(s))))
+        return store[id]
+    end
+    put!("a.tsv", "records", "abc"); put!("README.md", "", "old readme"); put!("old.tsv", "", "o")
+    log = String[]
+    ok(data) = HTTP.Response(200, JSON.json(Dict("status" => "OK", "data" => data)))
+    srv = HTTP.serve!("127.0.0.1", 0) do req
+        HTTP.header(req, "X-Dataverse-key") == "key-3" || return HTTP.Response(401, "{}")
+        if req.method == "GET"
+            ok(Dict("files" => collect(values(store))))
+        elseif req.method == "DELETE"
+            id = parse(Int, last(split(req.target, '/')))
+            push!(log, "delete " * store[id]["label"]); delete!(store, id)
+            ok(Dict())
+        else
+            parts = HTTP.parse_multipart_form(req)
+            file = only(filter(p -> p.name == "file", parts))
+            meta = JSON.parse(String(read(only(filter(p -> p.name == "jsonData", parts)).data)))
+            body = String(read(file.data))
+            push!(log, "add " * file.filename * " in " * repr(get(meta, "directoryLabel", "")))
+            ok(Dict("files" => [put!(file.filename, get(meta, "directoryLabel", ""), body)]))
+        end
+    end
+    kw = (; server = "http://127.0.0.1:$(HTTP.port(srv))", token_cmd = `echo key-3`)
+    try
+        withenv("DATAVERSE_API_TOKEN" => nothing) do
+            r = dataverse_sync("doi:10.0/X", payload; kw...)
+            @test r.delete == ["README.md", "old.tsv"] && r.add == ["README.md", "b.tsv"] &&
+                  r.check === nothing && isempty(log)
+            r = dataverse_sync("doi:10.0/X", payload; dry_run = false, kw...)
+            @test r.delete == ["README.md", "old.tsv"] && r.add == ["README.md", "b.tsv"]
+            @test r.check == (; missing = String[], differ = String[], extra = String[])
+            @test sort(log) == ["add README.md in \"\"", "add b.tsv in \"\"",
+                                "delete README.md", "delete old.tsv"]
+            r = dataverse_sync("doi:10.0/X", payload; dry_run = false, kw...)
+            @test isempty(r.delete) && isempty(r.add) && length(log) == 4
+            # a file in a directory goes there
+            write(joinpath(payload, "records", "c.tsv"), "ccc")
+            r = dataverse_sync("doi:10.0/X", payload; dry_run = false, kw...)
+            @test r.add == ["records/c.tsv"] && log[end] == "add c.tsv in \"records\""
+        end
+    finally
+        close(srv)
+    end
+end

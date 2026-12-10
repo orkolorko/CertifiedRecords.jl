@@ -28,7 +28,9 @@ The records of certified computations, shared by the experiment packages:
   deposit as a directory, every file at its path in the dataset with `MANIFEST.sha256` and
   `README.md` at its root, for `git annex export` to a Dataverse special remote of
   datalad-dataverse (`wdataverse deposit` of wtools); `dataverse_check` compares the dataset
-  with it, file by file;
+  with it, file by file; `dataverse_sync` makes the draft hold the payload and nothing else
+  through the native API, without git-annex (a dry run unless `dry_run = false`; nothing is
+  published);
 - `dataverse_safe_path`, `dataverse_safe_name`: names made of ASCII letters, digits, `.` and
   `_`, starting with a letter or a digit, which datalad-dataverse deposits unchanged (it writes
   `-` as `-2D-`, for instance). `open_record` and `write_payload` refuse other names unless told
